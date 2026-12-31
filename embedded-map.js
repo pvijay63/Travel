@@ -4,7 +4,7 @@ import {hyderabadPlaces} from './local-mobility.js';
 const $=id=>document.getElementById(id);
 const empty=()=>({type:'FeatureCollection',features:[]});
 const palette=['#1769d3','#8b5ac6','#d97706'];
-let map, ready, loader, routeAbort, revision=0, lastRequest=0, pins=[], routes=[], selected=0, fallbackPoints=[];
+let map, ready, loader, routeAbort, revision=0, lastRequest=0, pins=[], routes=[], selected=0, fallbackPoints=[], raster, rasterLayer, rasterLoader, rasterVersion=0, mapFailed=false;
 const routeCache=new Map(), placeCache=new Map();
 const valid=xy=>Array.isArray(xy)&&xy.length===2&&xy.every(Number.isFinite)&&Math.abs(xy[0])<=180&&Math.abs(xy[1])<=90;
 const status=msg=>$('mapStatus').textContent=msg;
@@ -41,7 +41,7 @@ export function initEmbedded(){
   if(ready)return ready;
   ready=(async()=>{
     const lib=await library();
-    const host=$('worldMap');host.replaceChildren();host.classList.add('embedded-map');
+    const host=$('worldMap');if(raster){raster.remove();raster=null;rasterLayer=null}rasterVersion++;host.replaceChildren();host.classList.add('embedded-map');
     map=new lib.Map({container:host,style:'https://tiles.openfreemap.org/styles/liberty',center:[78.4867,17.385],zoom:2,pitch:0,bearing:0,maxPitch:70,scrollZoom:false,attributionControl:true});
     map.addControl(new lib.NavigationControl({visualizePitch:true}),'top-right');
     map.addControl(new lib.ScaleControl({unit:'metric'}),'bottom-left');
@@ -61,23 +61,49 @@ export function initEmbedded(){
     map.on('click','route-line',e=>{const i=e.features?.[0]?.properties?.index;if(Number.isInteger(i))chooseRoute(i)});
     map.on('mouseenter','route-line',()=>map.getCanvas().style.cursor='pointer');
     map.on('mouseleave','route-line',()=>map.getCanvas().style.cursor='');
-    map.resize();
+    map.resize();mapFailed=false;
     return map;
-  })().catch(e=>{if(map){map.remove();map=null}ready=null;console.warn('3D map initialization:',e.message);fallbackMap();throw e});
+  })().catch(e=>{if(map){map.remove();map=null}ready=null;mapFailed=true;console.warn('3D map initialization:',e.message);fallbackMap(fallbackPoints);throw e});
   return ready;
 }
-function fallbackMap(points=[]){
-  const host=$('worldMap');host.replaceChildren();host.classList.add('embedded-map');
-  const frame=document.createElement('iframe');frame.title='Embedded 2D OpenStreetMap fallback';frame.loading='lazy';frame.referrerPolicy='strict-origin-when-cross-origin';frame.className='fallback-map';
-  const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);const pad=points.length?0.015:0;
-  const bbox=points.length?[Math.max(-180,Math.min(...xs)-pad),Math.max(-85,Math.min(...ys)-pad),Math.min(180,Math.max(...xs)+pad),Math.min(85,Math.max(...ys)+pad)]:[-180,-75,180,75];
-  const params=new URLSearchParams({bbox:bbox.join(','),layer:'mapnik'});
-  if(points.length)params.set('marker',points[points.length-1].slice().reverse().join(','));
-  frame.src='https://www.openstreetmap.org/export/embed.html?'+params;
-  host.append(frame);const note=document.createElement('div');note.className='map-fallback-note';note.textContent='2D fallback · 3D unavailable. Road route details are shown separately; path overlay requires WebGL.';host.append(note);
-  $('flatView').setAttribute('aria-pressed','true');$('tiltView').setAttribute('aria-pressed','false');$('worldView').setAttribute('aria-pressed','false');
+function rasterLibrary(){
+  if(window.L)return Promise.resolve(window.L);
+  if(!rasterLoader)rasterLoader=new Promise((resolve,reject)=>{
+    const base='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/';
+    const css=document.createElement('link');css.rel='stylesheet';css.href=base+'leaflet.css';document.head.append(css);
+    const script=document.createElement('script');script.src=base+'leaflet.js';const timer=setTimeout(()=>reject(Error('2D map loading timed out')),12000);
+    script.onload=()=>{clearTimeout(timer);window.L?resolve(window.L):reject(Error('2D map unavailable'))};
+    script.onerror=()=>{clearTimeout(timer);reject(Error('2D map unavailable'))};document.head.append(script);
+  }).catch(e=>{rasterLoader=null;throw e});
+  return rasterLoader;
 }
-function clearVisual(){pins.forEach(p=>p.remove());pins=[];routes=[];fallbackPoints=[];map?.getSource('transport-routes')?.setData(empty());$('routeChoices').replaceChildren()}
+async function fallbackMap(points=[]){
+  const version=++rasterVersion,host=$('worldMap');
+  $('flatView').setAttribute('aria-pressed','true');$('tiltView').setAttribute('aria-pressed','false');$('worldView').setAttribute('aria-pressed','false');
+  try{
+    const L=await rasterLibrary();if(version!==rasterVersion||map)return;
+    if(!raster){
+      host.replaceChildren();host.classList.add('embedded-map');
+      const node=document.createElement('div');node.className='raster-map';host.append(node);
+      const note=document.createElement('div');note.className='map-fallback-note';note.textContent='2D map · 3D requires WebGL. Route lines and distance remain available.';host.append(note);
+      raster=L.map(node,{scrollWheelZoom:false,worldCopyJump:true}).setView([17.385,78.4867],3);
+      L.tileLayer(config.rasterTiles||'https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',updateWhenIdle:true,keepBuffer:1}).addTo(raster);
+      rasterLayer=L.layerGroup().addTo(raster);
+      L.control.scale({imperial:false}).addTo(raster);
+    }
+    rasterLayer.clearLayers();
+    const latLng=xy=>[xy[1],xy[0]];
+    if(points.length){
+      L.circleMarker(latLng(points[0]),{radius:8,color:'#fff',weight:3,fillColor:'#1769d3',fillOpacity:1}).bindTooltip('Pickup A').addTo(rasterLayer);
+      L.circleMarker(latLng(points[1]),{radius:8,color:'#fff',weight:3,fillColor:'#be355a',fillOpacity:1}).bindTooltip('Destination B').addTo(rasterLayer);
+      const order=routes.map((r,i)=>({r,i})).sort((a,b)=>Number(a.i===selected)-Number(b.i===selected));
+      order.forEach(({r,i})=>L.polyline(r.geometry.coordinates.map(latLng),{color:palette[i],weight:i===selected?6:4,opacity:i===selected?1:.65}).on('click',()=>chooseRoute(i)).addTo(rasterLayer));
+      raster.fitBounds((routes[selected]?.geometry.coordinates||points).map(latLng),{padding:[45,45],maxZoom:16});
+    } else raster.setView([15,15],2);
+    raster.invalidateSize();
+  }catch(e){if(version===rasterVersion){host.textContent='2D map could not load. Route details are still available below.';console.warn(e.message)}}
+}
+function clearVisual(){pins.forEach(p=>p.remove());pins=[];routes=[];selected=0;fallbackPoints=[];rasterLayer?.clearLayers();map?.getSource('transport-routes')?.setData(empty());$('routeChoices').replaceChildren()}
 export function resetEmbedded(){revision++;routeAbort?.abort();clearVisual()}
 function view(type){
   if(!map){fallbackMap(type==='world'?[]:fallbackPoints);return;}
@@ -143,7 +169,7 @@ export async function showEmbedded(origin,destination,pickup){
   if(!origin||!destination){status('Enter a pickup and destination.');return}
   status('Loading the interactive map…');
   try{
-    await initEmbedded().catch(()=>null);if(version!==revision)return;
+    if(!mapFailed)await initEmbedded().catch(()=>null);if(version!==revision)return;
     const a=coordinate(origin)||await confirmPlace(await candidates(origin,signal),'pickup',signal);
     if(version!==revision)return;
     const b=coordinate(destination)||await confirmPlace(await candidates(destination,signal),'destination',signal);
@@ -161,6 +187,6 @@ export async function showEmbedded(origin,destination,pickup){
     if(!routes.length){status('No road route found for this mode. Pickup and destination are visible.');return}
     routes.forEach((r,i)=>{const btn=document.createElement('button');btn.type='button';btn.className='map-choice';const name=document.createElement('strong');name.textContent=i?'Alternative '+i:'Fastest returned route';const info=document.createElement('span');info.textContent=label(r);btn.append(name,info);btn.onclick=()=>chooseRoute(i);$('routeChoices').append(btn)});
     chooseRoute(0);
-    status(routes.length+' road route'+(routes.length===1?'':'s')+' · OSRM estimated travel time, not live traffic.'+(!map?' 3D unavailable; route details only.':'')+(pickup?' GPS accuracy: ±'+Math.round(pickup.accuracy)+' m.':''));
+    status(routes.length+' road route'+(routes.length===1?'':'s')+' · OSRM estimated travel time, not live traffic.'+(!map?' 3D unavailable; embedded 2D map used.':'')+(pickup?' GPS accuracy: ±'+Math.round(pickup.accuracy)+' m.':''));
   }catch(e){if(version===revision&&!signal.aborted)status(e.message?.startsWith('No matching')?e.message:'Map or route service unavailable. No unverified route has been drawn. Try again or select a more precise place.')}
 }
