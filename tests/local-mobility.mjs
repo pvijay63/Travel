@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {hyderabadPlaces,kmBetween,estimatedRoadKm,planningRange,indiaProviders,sortQuotes} from '../local-mobility.js';
+const uppal=hyderabadPlaces.find(p=>p.label.startsWith('Uppal Metro Station'));
+assert.ok(uppal&&uppal.country==='IN'&&uppal.city==='Hyderabad');
+const gps={lat:17.385,lon:78.4867};
+const straight=kmBetween(gps,uppal);
+assert.ok(straight>7&&straight<9);
+const distance=estimatedRoadKm(gps,uppal);
+assert.ok(distance>9&&distance<12);
+assert.equal(estimatedRoadKm(gps,null),null);
+assert.equal(planningRange('Bike',null),null);
+assert.equal(planningRange('Shared van',10),null);
+for(const mode of ['Bike','Auto','Car'])assert.ok(planningRange(mode,distance).every(x=>x>0));
+for(const provider of ['Rapido','Uber','Ola','Hopr','BlaBlaCar'])assert.ok(indiaProviders.some(p=>p.provider.startsWith(provider)));
+const sorted=sortQuotes(indiaProviders,{'rapido-auto':120,'uber-car':200,'rapido-bike':75});
+assert.deepEqual(sorted.slice(0,3).map(p=>p.id),['rapido-bike','rapido-auto','uber-car']);
+console.log('PASS Uppal suggested stop, GPS distance, missing coordinates, three planning budgets, five providers, and user quote sorting');
+console.log('Illustrative synthetic journey:',distance+' km', ['Bike','Auto','Car'].map(m=>[m,planningRange(m,distance)]));

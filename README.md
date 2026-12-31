@@ -19,3 +19,6 @@ Device location is requested only when the user clicks the GPS button. It requir
 
 ## Local review server
 Set review:true in a temporary copy of config.js (never production), then run python -m http.server 8000 from the source directory.
+
+## Local city planning
+The Hyderabad saved-stop directory includes Uppal Metro Station (approximate OpenStreetMap reference coordinate; confirm in Maps). Photon public demo lookup is limited to occasional preview use, cached and capped per page. Configure a paid/authorized geocoder or self-host Photon for general production usage. India city comparison displays sample distance-based budget ranges and allows users to enter and sort provider quotes. No provider tariff or availability is inferred. Hopr and BlaBlaCar are carpool search options, not guaranteed local taxis.
