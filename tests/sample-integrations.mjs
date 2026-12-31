@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+import {readDeviceLocation,locationBlockReason,locationAccuracyText,sampleDeviceLocation,coordinateEndpoint,endpointText} from '../device-location.js';
+import {identifier} from '../auth.js';
+let passed=0;
+const test=async(name,fn)=>{await fn();console.log('PASS '+name);passed++};
+const mockGeo=(coords,error)=>({getCurrentPosition(ok,fail,options){assert.deepEqual(options,{enableHighAccuracy:true,timeout:20000,maximumAge:0});error?fail({code:error}):ok({coords,timestamp:123})}});
+const coords={latitude:17.385,longitude:78.4867,accuracy:25};
+await test('GPS successful fresh position and accuracy',async()=>{const l=await readDeviceLocation(mockGeo(coords),{});assert.equal(l.latitude,17.385);assert.match(locationAccuracyText(l),/25 m/)});
+await test('GPS blocked insecure origin',async()=>{await assert.rejects(readDeviceLocation(mockGeo(coords),{isSecureContext:false}),/HTTPS/)});
+await test('GPS blocked embedded policy',async()=>{assert.match(locationBlockReason({document:{permissionsPolicy:{allowsFeature:()=>false}}}),/embedded/);await assert.rejects(readDeviceLocation(mockGeo(coords),{document:{permissionsPolicy:{allowsFeature:()=>false}}}),/embedded/)});
+await test('GPS denied, unavailable, timeout errors',async()=>{await assert.rejects(readDeviceLocation(mockGeo(null,1),{}),/site settings/);await assert.rejects(readDeviceLocation(mockGeo(null,2),{}),/could not determine/);await assert.rejects(readDeviceLocation(mockGeo(null,3),{}),/timed out/)});
+await test('GPS rejects invalid fix and sample is explicitly labeled',async()=>{await assert.rejects(readDeviceLocation(mockGeo({...coords,latitude:200}),{}),/invalid/);assert.match(locationAccuracyText(sampleDeviceLocation()),/not your GPS/);assert.equal(endpointText(coordinateEndpoint({lat:17.385,lon:78.4867})),'17.385,78.4867')});
+await test('Email validation, invalid identity, mobile configuration guard',()=>{assert.deepEqual(identifier('sample@example.com'),{email:'sample@example.com'});assert.throws(()=>identifier('hello'),/Enter an email/);assert.throws(()=>identifier('+919999999999'),/SMS provider/);});
+function loadModule(file,context,exports){let source=readFileSync(new URL('../'+file,import.meta.url),'utf8').replace(/^import .*?;\s*$/gm,'').replace(/export (async function|function|const)/g,'$1');return vm.runInNewContext(source+'\n({'+exports+'})',context)}
+function element(){return {textContent:'',children:[],checked:true,value:'DRIVING',attrs:{},append(...c){this.children.push(...c)},replaceChildren(){this.children=[]},setAttribute(k,v){this.attrs[k]=v},removeAttribute(k){delete this.attrs[k];delete this[k]},querySelectorAll(){return this.children}}}
+const els=new Map();const get=id=>{if(!els.has(id))els.set(id,element());return els.get(id)};
+let routeRequest,placesRequest;
+class FakeMap{fitBounds(){}}
+class FakeLine{constructor(o){this.options=o}setMap(){}setOptions(o){this.options={...this.options,...o}}}
+class Bounds{constructor(){this.points=[]}extend(p){this.points.push(p)}isEmpty(){return !this.points.length}}
+const path=[{lat:17.3,lng:78.4},{lat:17.4,lng:78.5}];
+const predictions={text:{toString:()=> 'Sample Hyderabad'},placeId:'sample',toPlace:()=>({fetchFields:async()=>{},formattedAddress:'Sample Hyderabad, India',addressComponents:[{types:['locality'],longText:'Hyderabad'},{types:['country'],shortText:'IN'}],location:{lat:()=>17.4,lng:()=>78.5}})};
+const fakeMaps={importLibrary:async name=>name==='maps'?{Map:FakeMap,TrafficLayer:FakeLine}:name==='routes'?{Route:{computeRoutes:async r=>{routeRequest=r;return {routes:[{path,durationMillis:1800000,staticDurationMillis:1200000,distanceMeters:8000},{path,durationMillis:1200000,staticDurationMillis:900000,distanceMeters:9000}]}}}}:{AutocompleteSessionToken:class{},AutocompleteSuggestion:{fetchAutocompleteSuggestions:async r=>{placesRequest=r;return {suggestions:[{placePrediction:predictions}]}}}},Marker:FakeLine,Circle:FakeLine,Polyline:FakeLine,LatLngBounds:Bounds,SymbolPath:{CIRCLE:0}};
+const win={google:{maps:fakeMaps}};const document={getElementById:get,createElement:element,head:{append(){win.transportMapsReady()}}};const ctx={config:{mapsKey:'sample-key'},endpointText,document,window:win,URLSearchParams,console};const maps=loadModule('maps.js',ctx,'suggestGoogle,resolveGoogle,showRoutes,updateMapLink');
+await test('Google Maps directions link includes exact GPS coordinates',()=>{maps.updateMapLink({lat:17.385,lng:78.4867},'HITEC City');const url=new URL(get('googleDirections').href);assert.equal(url.searchParams.get('origin'),'17.385,78.4867');assert.equal(url.searchParams.get('destination'),'HITEC City')});
+await test('Google Places country-filtered autocomplete and address resolution (mock)',async()=>{const p=await maps.suggestGoogle('to','Hite','IN');assert.equal(placesRequest.includedRegionCodes[0],'in');const address=await maps.resolveGoogle('to',p[0]);assert.equal(address.city,'Hyderabad');assert.equal(address.lat,17.4)});
+await test('Google Routes alternative paths, traffic and ETA (mock)',async()=>{await maps.showRoutes({lat:17.385,lng:78.4867},'HITEC City',{accuracy:25});assert.equal(routeRequest.computeAlternativeRoutes,true);assert.equal(routeRequest.routingPreference,'TRAFFIC_AWARE');assert.equal(get('routeChoices').children.length,2);assert.match(get('routeChoices').children[0].children[1].textContent,/20 min.*5 min traffic/);get('routeChoices').children[1].onclick();assert.equal(get('routeChoices').children[1].attrs['aria-pressed'],'true')});
+await test('No API key: honest map fallback',async()=>{ctx.config.mapsKey='';await maps.showRoutes('Hyderabad','Goa');assert.match(get('mapStatus').textContent,/API key/);assert.match(get('googleDirections').href,/google.com\/maps\/dir/)});
+const records=[];const client={from:table=>{assert.equal(table,'transport_saved_trips');return {select:()=>({order:async()=>({data:records})}),insert:async r=>{records.push(r);return {}},delete:()=>({eq:(k,v)=>({eq:async(k2,v2)=>{const i=records.findIndex(r=>r[k]===v&&r[k2]===v2);records.splice(i,1);return {}}})})}}};
+const trips=loadModule('trips.js',{authClient:async()=>client},'loadTrips,saveTrip,removeTrip');
+await test('Supabase saved trip create/read/delete (mock)',async()=>{await trips.saveTrip('Hyderabad','Goa');assert.equal(JSON.stringify(await trips.loadTrips()),JSON.stringify([['Hyderabad','Goa']]));await trips.removeTrip('Hyderabad','Goa');assert.equal((await trips.loadTrips()).length,0)});
+await test('Google OAuth account chooser and PKCE configured in source',()=>{const s=readFileSync(new URL('../oauth-popup.js',import.meta.url),'utf8');assert.match(s,/flowType:'pkce'/);assert.match(s,/prompt:'select_account'/)});
+await test('Database schema: RLS and owner filters present (static)',()=>{const s=readFileSync(new URL('../database/accounts.sql',import.meta.url),'utf8');for(const table of ['transport_profiles','admin_profiles','transport_saved_trips','activity'])assert.match(s,new RegExp(table+' enable row level security'));assert.match(s,/saved_read_own/);assert.match(s,/transport_is_admin/)});
+console.log(passed+' sample checks passed. Network services not called.');

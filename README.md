@@ -1,0 +1,21 @@
+# Smart Transportation
+
+## Review
+Open Smart_Transportation_Review.html in a browser. It is a self-contained review of the actual login, signup, traveler dashboard, admin dashboard and Explore interface. It does not accept real passwords or publish anything. Sample fare amounts appear only in review mode. The Google Maps button opens real directions for the entered locations.
+
+## Device location
+Device location is requested only when the user clicks the GPS button. It requires browser permission and a secure context (HTTPS or localhost). A fresh high-accuracy fix is used for routing, with the reported accuracy displayed. Coordinates are kept in memory and are supplied to Google when the user requests directions. Clearing or editing the pickup removes them. No continuous tracking or background location storage is implemented.
+
+## Production configuration (after approval)
+- Apply database/accounts.sql once to a dedicated Supabase project. SQL is prepared for review and has not been applied to a hosted database.
+- Set the Supabase URL and publishable key in config.js. Configure email confirmation/SMTP, Google OAuth and an SMS provider separately before setting google and phone to true. Configure redirect URLs for the production domain, including /oauth-popup.html for Google and /dashboard.html for email confirmation. Google OAuth uses PKCE and requests prompt=select_account in a separate sign-in window.
+- Set mapsKey to a Google Maps browser key restricted to the production origin and relevant APIs (Maps JavaScript API, Places API (New), Routes API). Enable billing and quotas. No service-role key or database password belongs in client code.
+- Leave review:false. Deploy the source on Vercel. Restrict or exclude the database SQL and README from published static assets.
+- Create the verified owner account, then grant admin access in the database using its verified auth.users UUID. Example (substitute verified UUID; execute as database administrator only):
+  INSERT INTO transport_private.admin_profiles (user_id,username) VALUES ('<verified-owner-uuid>','admin');
+  Configure a verified recovery contact through Supabase Auth; never seed a shared password.
+- Provider booking pages and public transit recommendations are retained. Actual provider prices and inventory require authorized fare/booking data integrations. Google Routes API returns routes and ETAs where available, not transport provider fares. Traffic is for supported road networks and driving routes.
+- Review code is not a production security audit; validate RLS using two distinct accounts, verify administrator denial, test Google/provider configuration, set rate quotas and monitor before release.
+
+## Local review server
+Set review:true in a temporary copy of config.js (never production), then run python -m http.server 8000 from the source directory.
