@@ -1,0 +1,1 @@
+{"name":"smart-transportation","private":true,"type":"module","scripts":{"build":"node build.mjs","test":"node tests/place-search.mjs && node tests/local-mobility.mjs && node tests/embedded-map.mjs && node tests/sample-integrations.mjs"}}

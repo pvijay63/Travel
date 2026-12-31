@@ -17,12 +17,13 @@ function loadGoogle(){
   });
   return loader;
 }
-export async function suggestGoogle(id,input,country){
+export async function suggestGoogle(id,input,country,focus=null){
   const maps=await loadGoogle();
   const {AutocompleteSuggestion,AutocompleteSessionToken}=await maps.importLibrary('places');
   if(!tokens.has(id))tokens.set(id,new AutocompleteSessionToken());
   const request={input,sessionToken:tokens.get(id)};
   if(country!=='auto')request.includedRegionCodes=[country.toLowerCase()];
+  if(focus)request.locationBias={center:focus,radius:25000};
   const {suggestions}=await AutocompleteSuggestion.fetchAutocompleteSuggestions(request);
   return suggestions.filter(s=>s.placePrediction).map(s=>{
     const p=s.placePrediction;

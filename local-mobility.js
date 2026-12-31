@@ -1,6 +1,8 @@
 // Offline place suggestions for the most-used city stops. Coordinates are approximate
 // station/neighborhood reference points, not entrances or live device locations.
 export const hyderabadPlaces = [
+  {label:'Jawaharlal Nehru Technological University Hyderabad, Kukatpally, Hyderabad, Telangana, India',aliases:['JNTU','JNTUH','JNTU Kukatpally'],lat:17.49665,lon:78.39252,kind:'University'},
+  {label:'JNTU College Metro Station, Kukatpally, Hyderabad, Telangana, India',aliases:['JNTU Metro','JNTUH Metro'],lat:17.498653,lon:78.388793,kind:'Metro station'},
   {label:'Uppal Metro Station, Hyderabad, Telangana, India',lat:17.40016,lon:78.56018,kind:'Metro station'},
   {label:'Uppal, Hyderabad, Telangana, India',lat:17.40181,lon:78.56019,kind:'Neighborhood'},
   {label:'Nagole Metro Station, Hyderabad, Telangana, India',kind:'Metro station'},
