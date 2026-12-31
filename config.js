@@ -1,5 +1,5 @@
-// Set these values during approved deployment. Only publishable/browser-restricted keys belong here.
+// Browser-safe Supabase configuration. Never place service-role keys or OAuth client secrets here.
 export const config = {
-  url: "", key: "", google: false, phone: false,
+  url: "https://bdprjpljzrubooroukbw.supabase.co", key: "sb_publishable_bFu0m1GItSqg5ghLin0zDg_6tRftwOG", google: true, phone: false,
   mapsKey: "", review: false
 };
