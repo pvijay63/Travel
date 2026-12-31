@@ -18,16 +18,16 @@ function mode(isSignup) {
 function proceed(){sessionStorage.removeItem('travelPreview');location.replace('/dashboard.html')}
 el('login').onclick=()=>mode(false);
 el('signup').onclick=()=>mode(true);
-el('google').disabled=!config.review&&(!ready||!config.google);
+el('google').disabled=!ready||!config.google;
+if(!ready||!config.google)el('google').textContent='Google sign-in unavailable';
 el('google').title=config.google?'':'Google sign-in requires provider setup';
 let googlePopup=null, googleSubscription=null, googleTimeout=null;
 function stopGoogleWatch(){
   googleSubscription?.unsubscribe();googleSubscription=null;
   clearTimeout(googleTimeout);googleTimeout=null;
-  el('google').disabled=!config.review&&(!ready||!config.google);
+  el('google').disabled=!ready||!config.google;
 }
 el('google').onclick=async()=>{
-  if(config.review&&!config.google){el('googleReviewDialog').showModal();return}
   if(!ready||!config.google)return;
   stopGoogleWatch();
   const width=520,height=650;
@@ -58,7 +58,6 @@ el('google').onclick=async()=>{
     el('status').textContent='Unable to start Google sign-in. Please try again.';
   }
 };
-el('closeGoogleReview').onclick=()=>el('googleReviewDialog').close();
 el('account').onsubmit=async e=>{
  e.preventDefault();el('submit').disabled=true;
  try{
