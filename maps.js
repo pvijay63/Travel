@@ -1,5 +1,6 @@
 import {config} from './config.js';
 import {endpointText} from './device-location.js';
+import {bindEmbedded,showEmbedded,resetEmbedded} from './embedded-map.js';
 
 let loader, map, trafficLayer, pickupMarker, pickupCircle, lineObjects=[], requestVersion=0;
 const tokens = new Map();
@@ -75,7 +76,7 @@ function setMapLink(origin,destination){
   link.href='https://www.google.com/maps/dir/?'+params.toString();
 }
 export function updateMapLink(origin,destination){
-  requestVersion++;clearRoutes();clearPickup();setMapLink(origin,destination);
+  requestVersion++;clearRoutes();clearPickup();if(!config.mapsKey)resetEmbedded();setMapLink(origin,destination);
   status('Pickup or destination updated. Select Find map routes to calculate directions.');
 }
 export async function showRoutes(origin,destination,pickup=null){
@@ -83,7 +84,7 @@ export async function showRoutes(origin,destination,pickup=null){
   clearRoutes();clearPickup();setMapLink(origin,destination);
   if(!origin||!destination){status('Enter a pickup and destination.');return}
   const mode=$('mapMode').value;
-  if(!config.mapsKey){status('Open Google Maps for current routes, traffic and travel times. Embedded live routing requires a configured Maps API key.');return}
+  if(!config.mapsKey)return showEmbedded(origin,destination,pickup);
   status('Finding available routes…');
   try{
     const maps=await initMap();
@@ -126,6 +127,6 @@ export function bindMap(getEndpoints){
   $('mapMode').onchange=()=>showRoutes(...getEndpoints());
   $('trafficToggle').onchange=()=>{if(map)trafficLayer.setMap($('trafficToggle').checked?map:null)};
   $('worldView').onclick=async()=>{try{await initMap();map.setCenter({lat:15,lng:15});map.setZoom(2);map.setMapTypeId('hybrid')}catch{status('World satellite view requires a Google Maps API key. Open Google Maps to explore the world.')}};
-  if(config.mapsKey)initMap().catch(()=>status('Google Maps could not load. Check the API configuration.'));
+  if(config.mapsKey){$('flatView').hidden=true;$('tiltView').hidden=true;initMap().catch(()=>status('Google Maps could not load. Check the API configuration.'));}else bindEmbedded();
   updateMapLink(...getEndpoints());
 }

@@ -22,3 +22,9 @@ Set review:true in a temporary copy of config.js (never production), then run py
 
 ## Local city planning
 The Hyderabad saved-stop directory includes Uppal Metro Station (approximate OpenStreetMap reference coordinate; confirm in Maps). Photon public demo lookup is limited to occasional preview use, cached and capped per page. Configure a paid/authorized geocoder or self-host Photon for general production usage. India city comparison displays sample distance-based budget ranges and allows users to enter and sort provider quotes. No provider tariff or availability is inferred. Hopr and BlaBlaCar are carpool search options, not guaranteed local taxis.
+
+### Embedded 3D route explorer
+
+The default no-Google-key map uses MapLibre GL JS (WebGL) and OpenFreeMap vector tiles with attribution. It supports globe, flat 2D, tilted/rotatable building view, full-screen and route choices. Select a precise place or confirm geocoded matches. OSRM public demo routing is for occasional non-commercial testing only, throttled and cached in a session; configure a suitable dedicated routing backend as `routeBase` (same OSRM service path convention) for sustained traffic. Road duration is not live traffic; transit requires a separate data provider. Route endpoints are transmitted to the routing service when requested. Map coverage and building heights vary. Google Maps integration is retained when a restricted Maps key is configured. No authentication or database migrations are required for this change.
+
+Run `node tests/embedded-map.mjs` for routing model checks.

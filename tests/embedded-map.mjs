@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {coordinate,routeURL,parseRoutes} from '../embedded-map.js';
+const a=[78.4867,17.385],b=[78.56018,17.40016];
+assert.deepEqual(coordinate({lng:a[0],lat:a[1]}),a);
+assert.equal(coordinate({lng:200,lat:1}),null);
+assert.match(routeURL(a,b,'DRIVING'),/routed-car\/route\/v1\/driving\/78.4867,17.385;78.56018,17.40016\?alternatives=true/);
+assert.match(routeURL(a,b,'WALKING'),/routed-foot/);
+assert.match(routeURL(a,b,'BICYCLING'),/routed-bike/);
+assert.throws(()=>routeURL(a,b,'TRANSIT'),/transit provider/);
+const route={geometry:{type:'LineString',coordinates:[a,b]},distance:9000,duration:1200};
+assert.deepEqual(parseRoutes({routes:[{...route,duration:1800},{...route,geometry:{coordinates:[]}},route]}).map(r=>r.duration),[1200,1800]);
+assert.deepEqual(parseRoutes({routes:[]}),[]);
+console.log('PASS embedded-map GPS coordinates, mode URLs, alternative sorting, invalid route rejection');
