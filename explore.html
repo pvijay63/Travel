@@ -26,6 +26,7 @@ import {loadTrips,saveTrip,removeTrip} from "./trips.js";
 import {suggestGoogle,resolveGoogle,bindMap,showRoutes,updateMapLink} from "./maps.js";
 import {readDeviceLocation,locationAccuracyText,coordinateEndpoint,endpointText,locationBlockReason,sampleDeviceLocation} from "./device-location.js";
 import {queryContext,photonRequest,photonPlace,matchSeeds,mergePlaces,overpassRequest,overpassPlace} from './place-search.js';
+import {placeCatalog} from './place-catalog.js';
 import {hyderabadPlaces,kmBetween,estimatedRoadKm,planningRange,indiaProviders,sortQuotes} from "./local-mobility.js";
 const sampleRoutes={"hyderabad|goa":[
 {id:'hg1',mode:'Flight',emoji:'✈️',name:'Flight + airport transfer',provider:'Illustrative airline + cab combination',base:3690,fees:610,duration:195,transfers:1,refundable:false,eco:false,path:['Hyderabad','Airport','Goa'],note:'Flight and ground transfer shown together. Seats and schedule are illustrative.'},
@@ -74,7 +75,7 @@ const seedPlaces=[
  {label:'Madhapur, Hyderabad, Telangana, India',city:'Hyderabad',country:'IN',kind:'Neighborhood'},
  {label:'Secunderabad, Hyderabad, Telangana, India',city:'Hyderabad',country:'IN',kind:'Locality'},
  {label:'Nellore, Andhra Pradesh, India',city:'Nellore',country:'IN',kind:'City'},
- {label:'Hyderabad, Telangana, India',city:'Hyderabad',country:'IN',kind:'City'},
+ {label:'Hyderabad, Telangana, India',city:'Hyderabad',country:'IN',kind:'City center (approx.)',lat:17.385,lon:78.4867},
  {label:'Goa, India',city:'Goa',country:'IN',kind:'Region'},
  {label:'Soho, London, United Kingdom',city:'London',country:'GB',kind:'Neighborhood'},
  {label:'Camden, London, United Kingdom',city:'London',country:'GB',kind:'Neighborhood'},
@@ -86,11 +87,11 @@ const seedPlaces=[
  {label:'Shibuya, Tokyo, Japan',city:'Tokyo',country:'JP',kind:'District'},
  {label:'Eiffel Tower, Paris, France',city:'Paris',country:'FR',kind:'Landmark'},
  {label:'Louvre Museum, Paris, France',city:'Paris',country:'FR',kind:'Landmark'},
- ...hyderabadPlaces
+ ...placeCatalog, ...hyderabadPlaces
 ];
 const selectedPlaces={from:null,to:null},suggestState={from:{items:[],active:-1,controller:null,timer:null,seq:0},to:{items:[],active:-1,controller:null,timer:null,seq:0}};
 let lastPhotonRequest=0,lastOverpassRequest=0; const photonHistory=[],overpassHistory=[],photonCache=new Map();
-function seedMatches(query,country){return matchSeeds(query,country,seedPlaces)}
+function seedMatches(query,country){const ctx=queryContext(query,{country});return mergePlaces([],matchSeeds(query,country,seedPlaces),ctx)}
 function hideSuggestions(id){let e=$('#'+id+'Suggestions');e.hidden=true;$('#'+id).setAttribute('aria-expanded','false');$('#'+id).removeAttribute('aria-activedescendant')}
 function activeSearch(id){return document.activeElement===$('#'+id)}
 function showSuggestions(id,items,message=''){
@@ -103,7 +104,7 @@ function showSuggestions(id,items,message=''){
 function placeIcon(kind){kind=String(kind).toLowerCase();return /pharm|hospital|clinic/.test(kind)?'✚':/school|college|university/.test(kind)?'🎓':/mall|shop|store|supermarket/.test(kind)?'▣':/restaurant|food|café/.test(kind)?'🍴':/hotel|hostel|guest/.test(kind)?'▤':/cinema|theatre/.test(kind)?'🎬':/station|bus/.test(kind)?'🚉':/office|company/.test(kind)?'▥':'📍'}
 function cancelSuggestions(id){const state=suggestState[id];state.seq++;clearTimeout(state.timer);state.controller?.abort();hideSuggestions(id)}
 async function selectPlace(id,p){if(!p)return;$('#'+id).value=p.label;if(id==='from')clearGpsPickup(false);selectedPlaces[id]=p;cancelSuggestions(id);updateMapLink(...mapEndpoints());$('#'+id).focus();hideSuggestions(id);if(p.prediction){try{const result=await resolveGoogle(id,p);if(selectedPlaces[id]===p){selectedPlaces[id]=result;$('#'+id).value=result.label;updateMapLink(...mapEndpoints())}}catch{ /* Keep the entered address usable. */ }}}
-function contextFor(id,query,country){return queryContext(query,{country,metro:$('#metroArea').value,local:$('#localTrip').checked,gps:gpsCoords,other:selectedPlaces[id==='to'?'from':'to']})}
+function contextFor(id,query,country){return queryContext(query,{country,metro:$('#metroArea').value,local:$('#localTrip').checked,gps:gpsCoords,other:selectedPlaces[id==='to'?'from':'to'],otherText:$('#'+(id==='to'?'from':'to')).value})}
 async function fetchPlaces(id,query,country,seq){
   const state=suggestState[id],ctx=contextFor(id,query,country),fallback=seedMatches(query,ctx.country);
   const current=()=>seq===state.seq&&activeSearch(id);
@@ -113,7 +114,7 @@ async function fetchPlaces(id,query,country,seq){
   const serverParams=new URLSearchParams({q:query,country,metro:$('#metroArea').value,local:$('#localTrip').checked?'1':'0',nearHyderabad:ctx.city==='Hyderabad'?'1':'0'});
   const viaServer=!!config.placesServer;
   const url=viaServer?'/api/places?'+serverParams:photonRequest(ctx,config.placesBase||undefined);
-  const cached=photonCache.get(url);if(cached&&Date.now()-cached.time<300000){showSuggestions(id,cached.items,cached.items.length?'':'No mapped places matched. Try a specific name or area.');return}
+  const cached=photonCache.get(url);if(cached&&Date.now()-cached.time<300000){showSuggestions(id,cached.items,cached.message||(cached.items.length?'':'No mapped places matched. Try a specific name or area.'));return}
   showSuggestions(id,fallback,'Searching mapped places'+(ctx.city?' in / near '+ctx.city:'')+'…');
   const gap=Math.max(0,1500-(Date.now()-lastPhotonRequest));if(gap)await new Promise(resolve=>setTimeout(resolve,gap));
   if(!current())return;
@@ -129,8 +130,8 @@ async function fetchPlaces(id,query,country,seq){
     const remote=viaServer?(Array.isArray(json.items)?json.items:[]):(json.features||[]).map(photonPlace).filter(Boolean);
     let merged=mergePlaces(remote,fallback,ctx);
     if(!viaServer&&!remote.length&&ctx.city==='Hyderabad'){const mapped=await searchMapData(ctx,state,seq,id);if(!current())return;merged=mergePlaces(mapped,fallback,ctx);}
-    photonCache.set(url,{items:merged,time:Date.now()});if(photonCache.size>80)photonCache.delete(photonCache.keys().next().value);
-    showSuggestions(id,merged,merged.length?'':'No mapped places matched. Try a full name, branch or neighborhood.');
+    photonCache.set(url,{items:merged,message:viaServer?json.message:'',time:Date.now()});if(photonCache.size>80)photonCache.delete(photonCache.keys().next().value);
+    showSuggestions(id,merged,(viaServer&&json.message)|| (merged.length?'':'No mapped places matched. Try a full name, branch or neighborhood.'));
   }catch(e){
     if(!current())return;console.warn('Place provider unavailable:',e.message);
     if(!viaServer&&ctx.city==='Hyderabad'&&!config.placesBase){
@@ -138,7 +139,7 @@ async function fetchPlaces(id,query,country,seq){
       const merged=mergePlaces(mapped,fallback,ctx);
       if(merged.length){photonCache.set(url,{items:merged,time:Date.now()});showSuggestions(id,merged,mapped.length?'':'Saved places only; live search unavailable.');return}
     }
-    showSuggestions(id,fallback,'Live search unavailable. Try again or enter a more specific address.');
+    showSuggestions(id,fallback,fallback.length?'Saved places shown; live search temporarily unavailable.':'Live search unavailable. Try again or enter a more specific address.');
   }
   finally{clearTimeout(timeout)}
 }
@@ -169,7 +170,7 @@ function scheduleSearch(id){
   clearTimeout(state.timer);state.controller?.abort();state.seq++;
   if(query.length<2||selectedPlaces[id]||['current location','sample gps pickup'].includes(normalize(query))){hideSuggestions(id);return}
   const ctx=contextFor(id,query,country);
-  showSuggestions(id,seedMatches(query,ctx.country),query.length<3?'Type at least 3 characters to search mapped locations.':'Searching places…');
+  showSuggestions(id,seedMatches(query,ctx.country),query.length<3?'Type at least 3 characters for live search.':'Searching places…');
   if(query.length>=3){const seq=state.seq;state.timer=setTimeout(()=>fetchPlaces(id,query,country,seq),700)}
 }
 for(let id of ['from','to']){
@@ -201,7 +202,7 @@ function distanceKm(a,b){return kmBetween(a,b)}
 function locationSuffix(value){let parts=value.split(',').map(x=>normalize(x)).filter(Boolean);return parts.length>1?parts.at(-1):''}
 function inferredCity(value){const city=normalize(value).match(/\b(hyderabad|secunderabad|bengaluru|bangalore|chennai|mumbai|delhi|pune|kolkata|nellore|london|new york|singapore|tokyo|paris|berlin|sydney|toronto|dubai)\b/);return city?({'secunderabad':'Hyderabad','bangalore':'Bengaluru'}[city[0]]||city[0]):''}
 let localRoadKm=null,localDistanceSource='',localQuotes={};
-function useUniqueSeed(id){if(selectedPlaces[id])return;const val=$('#'+id).value.trim();if(!val||['current location','sample gps pickup'].includes(normalize(val)))return;const found=seedMatches(val,$('#country').value);if(found.length===1){selectedPlaces[id]=found[0];}}
+function useUniqueSeed(id){if(selectedPlaces[id])return;const val=$('#'+id).value.trim();if(!val||['current location','sample gps pickup'].includes(normalize(val)))return;const found=seedMatches(val,$('#country').value);const exact=found.filter(p=>normalize(p.title||p.label.split(',')[0])===normalize(val));if(exact.length===1){selectedPlaces[id]=exact[0];}else if(found.length===1){selectedPlaces[id]=found[0];}}
 
 function mapsLink(mode){let [pickup,destination]=mapEndpoints();let origin=endpointText(pickup),dest=endpointText(destination);return `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(dest)}&travelmode=${mode}`}
 function localOptions(){let items=(localDirectory[localRegion]||localDirectory.other).map(x=>({...x,links:[...x.links]}));let city=normalize(localCity);if(localRegion==='india'&&/hyderabad|secunderabad/.test(city)){items.find(x=>x.mode==='Bus').links.push(['TGSRTC','https://www.tgsrtc.telangana.gov.in/reservation-booking-service-home']);items.find(x=>x.mode==='Metro').links.push(['Hyderabad Metro fare finder','https://ltmetro.com/fare-ticketing/'])}if(localRegion==='india'&&/nellore|atmakur/.test(city)){items.find(x=>x.mode==='Bus').links.push(['APSRTC official booking','https://www.apsrtconline.in/oprs-web/guest/home.do'])}

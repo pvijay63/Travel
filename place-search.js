@@ -18,14 +18,16 @@ const categories=[
  [/^(?:hospitals?|clinics?)$/i,'Hospital / clinic',['amenity:hospital','amenity:clinic','healthcare:clinic']],
  [/^(?:metro stations?|railway stations?)$/i,'Station',['railway:station','railway:halt']]
 ];
-export function queryContext(query,{country='auto',metro='',local=false,gps=null,other=null}={}){
+export function queryContext(query,{country='auto',metro='',local=false,gps=null,other=null,otherText=''}={}){
   const q=String(query||'').trim();
   const normalized=normalizePlace(q);
   const explicitHyderabad=/\b(hyderabad|secunderabad|hyderbad)\b/.test(normalized);
   const metroHyderabad=/\b(hyderabad|secunderabad|hyderbad)\b/.test(normalizePlace(metro));
   const indiaAllowed=country==='auto'||country==='IN';
+  const knownAlias=/\b(kphb|k p h b|kukatpally housing board)\b/.test(normalized);
+  const otherHyderabad=/\b(hyderabad|secunderabad|hyderbad|kphb|kukatpally)\b/.test(normalizePlace(otherText));
   // Use city centre, not raw GPS coordinates, for nearby autocomplete.
-  const localBias=indiaAllowed&&(explicitHyderabad||metroHyderabad||inHyderabad(gps?.latitude,gps?.longitude)||inHyderabad(other?.lat,other?.lon)||normalizePlace(other?.city)==='hyderabad');
+  const localBias=indiaAllowed&&(explicitHyderabad||metroHyderabad||knownAlias||otherHyderabad||inHyderabad(gps?.latitude,gps?.longitude)||inHyderabad(other?.lat,other?.lon)||normalizePlace(other?.city)==='hyderabad');
   let focus=localBias?{lat:HYDERABAD.lat,lng:HYDERABAD.lng}:null;
   if(!focus&&country==='auto'&&Number.isFinite(other?.lat)&&Number.isFinite(other?.lon)){
     focus={lat:Math.round(other.lat*10)/10,lng:Math.round(other.lon*10)/10};
@@ -50,7 +52,7 @@ export function queryContext(query,{country='auto',metro='',local=false,gps=null
   // Fix common search aliases without claiming new locations.
   term=term.replace(/\bjntu\s+h\b/gi,'JNTU').replace(/\bhyderbad\b/gi,'Hyderabad');
   const effectiveCountry=restrict&&country==='auto'?'IN':country;
-  return {query:q,term,focus,restrict,country:effectiveCountry,category,area,city:localBias?'Hyderabad':'',local};
+  return {query:q,term,focus,restrict,country:effectiveCountry,category,area,city:localBias?'Hyderabad':'',local,knownAlias:indiaAllowed&&knownAlias};
 }
 export function photonRequest(ctx,base='https://photon.komoot.io'){
   const params=new URLSearchParams({q:ctx.term,limit:'14',lang:'en'});
@@ -76,11 +78,29 @@ export function photonPlace(f){
   const kind=displayKinds[p.osm_value]||(p.osm_key==='shop'?'Shop':p.osm_key==='office'?'Office / company':String(p.osm_value||p.type||'Place').replace(/_/g,' '));
   return {label:[title,address].filter(Boolean).join(', '),title,address,city,country,kind,lat:c[1],lon:c[0],source:'OpenStreetMap',id:p.osm_id?String(p.osm_type||'')+p.osm_id:null};
 }
-const alias=s=>normalizePlace(s).replace(/\bathmakur\b/g,'atmakur').replace(/\bsecanderabad\b/g,'secunderabad').replace(/\bhyderbad\b/g,'hyderabad');
+const alias=s=>normalizePlace(s).replace(/\bk p h b\b/g,'kphb').replace(/\bkukatpally housing board\b/g,'kphb').replace(/\bmedical (shops?|stores?)\b/g,'pharmacy').replace(/\bathmakur\b/g,'atmakur').replace(/\bsecanderabad\b/g,'secunderabad').replace(/\bhyderbad\b/g,'hyderabad');
 export function matchSeeds(query,country,places){
-  const words=alias(query).split(' ').filter(w=>w.length>=2);
+  const term=alias(query),words=term.split(' ').filter(w=>w.length>=2);
   if(!words.length)return [];
-  return places.filter(p=>(country==='auto'||country===p.country)&&words.every(w=>alias([p.label,p.kind,...(p.aliases||[])].join(' ')).includes(w))).slice(0,8).map(p=>({...p,title:p.label.split(',')[0],address:p.label.split(',').slice(1).join(',').trim(),source:'Saved place'}));
+  const ctx=queryContext(query,{country});
+  const score=p=>{
+    const title=alias(p.title||p.label.split(',')[0]),aliases=(p.aliases||[]).map(alias);
+    if(title===term)return 120;
+    if(aliases.includes(term))return 115;
+    if(title.startsWith(term))return 90;
+    if(aliases.some(a=>a.startsWith(term)))return 80;
+    return 0;
+  };
+  return places.filter(p=>{
+    if(country!=='auto'&&country!==p.country)return false;
+    const hay=alias([p.label,p.kind,...(p.aliases||[])].join(' '));
+    if(ctx.category){
+      const type=normalizePlace(p.kind);
+      const kinds={'Pharmacy':/pharm/,'School':/school/,'College / university':/college|university/,'Cinema / theatre':/cinema|theatre/,'Shopping mall':/mall/,'Restaurant':/restaurant|fast food/,'Café':/café|cafe/,'Hostel / guest house':/hostel|guest house/,'Hotel / lodge':/hotel|lodge|guest house|motel/,'Office / company':/office|company|commercial/,'Store / shop':/shop|store|supermarket/,'Hospital / clinic':/hospital|clinic/,'Station':/station/};
+      return kinds[ctx.category.label]?.test(type)&&(!ctx.city||p.city===ctx.city)&&(!ctx.area||hay.includes(alias(ctx.area)));
+    }
+    return words.every(w=>hay.includes(w));
+  }).sort((a,b)=>score(b)-score(a)||Number(Number.isFinite(b.lat))-Number(Number.isFinite(a.lat))).slice(0,12).map(p=>({...p,title:p.title||p.label.split(',')[0],address:p.address||p.label.split(',').slice(1).join(',').trim(),source:p.source||'Saved place'}));
 }
 export function mergePlaces(remote,seeds,ctx){
   const seen=new Set(),out=[];

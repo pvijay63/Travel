@@ -30,3 +30,27 @@ const road={label:'JNTU Road, Hyderabad',title:'JNTU Road',country:'IN',city:'Hy
 assert.equal(mergePlaces([road],[campus],queryContext('JNTU Hyderabad'))[0].label,campus.label);
 const area=new URL(overpassRequest(queryContext('medical shops in Kukatpally Hyderabad'))).searchParams.get('data');
 assert.match(area,/around.focus:3500/);
+
+const {placeCatalog}=await import('../place-catalog.js');
+assert.equal(queryContext('kphb',{otherText:'Hyderabad'}).city,'Hyderabad');
+assert.equal(queryContext('Apollo Pharmacy',{otherText:'Hyderabad'}).city,'Hyderabad');
+assert.equal(queryContext('kphb',{country:'GB',otherText:'Hyderabad'}).city,'');
+const kphb=matchSeeds('kphb','auto',placeCatalog);
+assert.ok(kphb.some(p=>p.kind==='Neighborhood'&&Number.isFinite(p.lat)));
+assert.ok(kphb.some(p=>p.kind==='Metro station'&&Number.isFinite(p.lat)));
+assert.ok(matchSeeds('k p h b','auto',placeCatalog).length>=2);
+assert.ok(matchSeeds('kp','auto',placeCatalog).length>=2);
+assert.equal(matchSeeds('kphb','GB',placeCatalog).length,0);
+assert.ok(matchSeeds('medical shops Hyderabad','IN',placeCatalog).some(p=>p.kind==='Pharmacy'));
+assert.ok(matchSeeds('malls Hyderabad','IN',placeCatalog).some(p=>p.kind==='Shopping mall'));
+const {GET}=await import('../api/places.mjs');
+const originalFetch=globalThis.fetch;
+globalThis.fetch=async()=>{throw new Error('simulated upstream failure')};
+try{
+ const r=await GET(new Request('https://example.test/api/places?q=kphb'));
+ const body=await r.json();
+ assert.equal(r.status,200);assert.equal(body.liveAvailable,false);assert.ok(body.items.some(p=>p.kind==='Metro station'));
+ const r2=await GET(new Request('https://example.test/api/places?q=Apollo%20Pharmacy%20Hyderabad'));
+ assert.equal(r2.status,200);assert.ok((await r2.json()).items.length>0);
+}finally{globalThis.fetch=originalFetch;}
+console.log('PASS KPHB raw source context, partial/alias search, fallback on provider failure, category lookup and country isolation');
